@@ -278,7 +278,7 @@ export function QuotaResetsCell({
     entry.file.disabled !== true &&
     (entry.type === 'codex' ? canAct && !resetting : claude.canUse(scope));
   const use = (scope?: ResetGrantScope) =>
-    entry.type === 'claude' ? claude.confirm(scope) : onUseCodex();
+    entry.type === 'claude' ? claude.confirmScope(scope) : onUseCodex();
   // Action label only. Why an action is disabled comes from blockedReasonFor.
   const useTitle =
     entry.type === 'claude'

@@ -14,6 +14,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type CSSProperties,
   type KeyboardEvent,
   type PointerEvent,
 } from 'react';
@@ -477,7 +478,7 @@ function DayStrip({
           <li
             key={cell.start}
             className={`${styles.day} ${styles[`day_${usage.kind}`]}`}
-            style={{ left: cell.x0 - plotLeft, width: widthPx, ['--series' as string]: color }}
+            style={{ left: cell.x0 - plotLeft, width: widthPx, '--series': color } as CSSProperties}
             aria-label={aria}
             title={aria}
           >

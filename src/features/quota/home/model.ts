@@ -16,6 +16,7 @@ export const PROVIDER_LABEL: Record<QuotaProviderType, string> = {
   codex: 'Codex',
   xai: 'xAI',
   kimi: 'Kimi',
+  copilot: 'GitHub Copilot',
   devin: 'Devin',
   meta: 'Meta',
   plugin: 'Plugin',
