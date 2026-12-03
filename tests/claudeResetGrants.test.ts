@@ -467,8 +467,13 @@ test('selection narrows to the named model of a model reset', () => {
   expect(selectResetGrant(both, 0, { kind: 'model', model: 'Opus' })?.id).toBe('o');
   expect(selectResetGrant(both, 0, { kind: 'model', model: 'fable' })?.id).toBe('f');
   expect(selectResetGrant(both, 0, { kind: 'model', model: 'Sonnet' })).toBeUndefined();
-  // An unnamed model row still picks any model reset.
-  expect(selectResetGrant(both, 0, { kind: 'model', model: null })?.id).toBe('f');
+  // An unnamed model row never spends a named model's reset.
+  expect(selectResetGrant(both, 0, { kind: 'model', model: null })).toBeUndefined();
+  const unnamed = { ...fable, id: 'u', model: null };
+  const mixed = { ...both, grants: [fable, unnamed] };
+  expect(selectResetGrant(mixed, 0, { kind: 'model', model: null })?.id).toBe('u');
+  // Without a model in the scope, any model reset still qualifies.
+  expect(selectResetGrant(both, 0, { kind: 'model' })?.id).toBe('f');
 });
 
 test('reset rows name the model of a model reset', () => {
