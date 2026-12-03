@@ -1,19 +1,33 @@
 import {
   anthropicResetGrantBlocker,
+  type AnthropicResetGrant,
   type AnthropicResetGrantKind,
   type AnthropicResetGrantStatus,
 } from '@/services/api/claudeResetGrants';
+
+/** Narrows a pick to one reset type and, for a model reset, to one model. */
+export interface ResetGrantScope {
+  kind?: AnthropicResetGrantKind;
+  /** Omitted: any model. null: only grants upstream did not name a model for. */
+  model?: string | null;
+}
+
+const modelKey = (model: string | null | undefined) => model?.toLowerCase() ?? null;
+
+export const grantInScope = (grant: AnthropicResetGrant, scope: ResetGrantScope = {}): boolean =>
+  (!scope.kind || grant.kind === scope.kind) &&
+  (scope.model === undefined || modelKey(grant.model) === modelKey(scope.model));
 
 /** Prefer the upstream recommendation; otherwise use stable ID ordering. */
 export function selectResetGrant(
   status: AnthropicResetGrantStatus,
   now: number,
-  kind?: AnthropicResetGrantKind
+  scope?: ResetGrantScope
 ) {
   if (status.cooldownUntil && Date.parse(status.cooldownUntil) > now) return undefined;
   const usable = status.grants.filter(
     (grant) =>
-      (!kind || grant.kind === kind) &&
+      grantInScope(grant, scope) &&
       !anthropicResetGrantBlocker(status, grant.id) &&
       (!grant.startsAt || Date.parse(grant.startsAt) <= now) &&
       (!grant.endsAt || Date.parse(grant.endsAt) > now)

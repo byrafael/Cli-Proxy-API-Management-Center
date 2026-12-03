@@ -32,3 +32,52 @@ export const reconcileToSummaryCount = (items: ResetItem[], summary: number): Re
     kept.push({ kind: 'account', label: '', model: null, left: remaining, expiresAt: null });
   return kept;
 };
+
+/** Resets of one type, split per model so the row can name it ("2 Fable"). */
+export interface ResetGroup {
+  /** Stable row key: the type, plus the model for a named model reset. */
+  key: string;
+  kind: AnthropicResetGrantKind;
+  /** Model the resets apply to; null for account resets or an unnamed model. */
+  model: string | null;
+  count: number;
+  nextExpiry: number | null;
+  items: ResetItem[];
+}
+
+/**
+ * Account resets come first, then one group per named model in name order,
+ * then model resets whose model upstream did not name.
+ */
+export const groupResets = (items: ResetItem[], now: number): ResetGroup[] => {
+  const groups = new Map<string, ResetGroup>();
+  for (const item of items) {
+    const model = item.kind === 'model' ? item.model : null;
+    const key = model === null ? item.kind : `${item.kind}:${model.toLowerCase()}`;
+    const group = groups.get(key) ?? {
+      key,
+      kind: item.kind,
+      model,
+      count: 0,
+      nextExpiry: null,
+      items: [],
+    };
+    group.items.push(item);
+    group.count += item.left;
+    if (item.expiresAt !== null && item.expiresAt > now) {
+      group.nextExpiry =
+        group.nextExpiry === null ? item.expiresAt : Math.min(group.nextExpiry, item.expiresAt);
+    }
+    groups.set(key, group);
+  }
+  const rank = (group: ResetGroup) => (group.kind === 'account' ? 0 : group.model === null ? 2 : 1);
+  return [...groups.values()]
+    .filter((group) => group.count > 0)
+    .sort(
+      (a, b) =>
+        rank(a) - rank(b) ||
+        (a.model ?? '').localeCompare(b.model ?? '', undefined, {
+          sensitivity: 'base',
+        })
+    );
+};
