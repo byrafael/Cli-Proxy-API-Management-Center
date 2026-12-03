@@ -9,11 +9,17 @@
 import { useCallback, useEffect, useId, useMemo, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { IconRefreshCw, IconTimer, IconZap } from '@/components/ui/icons';
-import type { AnthropicResetGrantKind } from '@/services/api/claudeResetGrants';
 import { parseIsoToMs } from '@/utils/quota';
 import { placeTip } from './tipPlacement';
-import { reconcileToSummaryCount, wholeCount, type ResetItem } from './resetItems';
+import {
+  groupResets,
+  reconcileToSummaryCount,
+  wholeCount,
+  type ResetGroup,
+  type ResetItem,
+} from './resetItems';
 import { useClaudeResetGrants } from '../providers/claude/ClaudeResetGrants';
+import type { ResetGrantScope } from '../providers/claude/selectResetGrant';
 import type { QuotaFileEntry } from '../logic';
 import type { QuotaCardState } from '../providers';
 import { DAY, type Tone } from './model';
@@ -23,20 +29,12 @@ import styles from './QuotaResetsCell.module.scss';
 
 const NS = 'quota_management.home';
 const HOUR = 3_600_000;
-const KIND_ORDER: readonly AnthropicResetGrantKind[] = ['account', 'model'];
 
 /** 重置快过期才升温：存着不用就白白浪费了。 */
 const expiryTone = (deltaMs: number): Tone => {
   if (deltaMs <= DAY) return 'low';
   return deltaMs <= 3 * DAY ? 'medium' : 'none';
 };
-
-interface ResetGroup {
-  kind: AnthropicResetGrantKind;
-  count: number;
-  nextExpiry: number | null;
-  items: ResetItem[];
-}
 
 /** Resets of one type that run out at the same minute. */
 interface ExpiryBucket {
@@ -55,20 +53,6 @@ const expiryBuckets = (items: ResetItem[]): ExpiryBucket[] => {
     .map(([expiresAt, count]) => ({ expiresAt, count }))
     .sort((a, b) => (a.expiresAt ?? Infinity) - (b.expiresAt ?? Infinity));
 };
-
-const groupByKind = (items: ResetItem[], now: number): ResetGroup[] =>
-  KIND_ORDER.map((kind) => {
-    const own = items.filter((item) => item.kind === kind);
-    const upcoming = own
-      .map((item) => item.expiresAt)
-      .filter((value): value is number => value !== null && value > now);
-    return {
-      kind,
-      count: own.reduce((sum, item) => sum + item.left, 0),
-      nextExpiry: upcoming.length > 0 ? Math.min(...upcoming) : null,
-      items: own,
-    };
-  }).filter((group) => group.count > 0);
 
 export interface QuotaResetsCellProps {
   entry: QuotaFileEntry;
@@ -95,7 +79,7 @@ export function QuotaResetsCell({
   const format = useQuotaFormat();
   const tipId = useId();
   const [openTip, setOpenTip] = useState<{
-    kind: AnthropicResetGrantKind;
+    key: string;
     rect: DOMRect;
   } | null>(null);
   // A callback ref runs whenever the card mounts, including a remount after a live
@@ -180,17 +164,17 @@ export function QuotaResetsCell({
           date: format.absolute(bucket.expiresAt),
           time: format.countdown(bucket.expiresAt - now),
         });
+  /** A model reset names its model ("2 Fable"); otherwise the row names its type. */
+  const kindLabel = (group: ResetGroup) => group.model ?? t(`${NS}.resets_kind_${group.kind}`);
   /** Hover/focus card: does every reset of this type expire together, or is the timer the earliest? */
   const tipBody = (group: ResetGroup, blockedReason: string | null) => {
     const buckets = expiryBuckets(group.items);
-    const models = [...new Set(group.items.map((item) => item.model).filter(Boolean))];
-    const kind = t(`${NS}.resets_kind_${group.kind}`);
+    const kind = kindLabel(group);
     const single = buckets.length === 1 && buckets[0].expiresAt !== null;
     return (
       <>
         <span className={styles.tipTitle}>
           {t(`${NS}.resets_tip_title`, { count: group.count, kind })}
-          {models.length > 0 && <span className={styles.tipModel}> · {models.join(', ')}</span>}
         </span>
         {single ? (
           <span className={styles.tipLine}>
@@ -283,31 +267,30 @@ export function QuotaResetsCell({
     );
   }
 
-  const groups = groupByKind(
+  const groups = groupResets(
     entry.type === 'codex' ? reconcileToSummaryCount(items, count) : items,
     now
   );
 
   const retrying = entry.type === 'claude' && claude.buttonLabel === 'retry';
   const busy = entry.type === 'claude' ? claude.busy : resetting;
-  const usable = (kind?: AnthropicResetGrantKind) =>
+  const usable = (scope?: ResetGrantScope) =>
     entry.file.disabled !== true &&
-    (entry.type === 'codex' ? canAct && !resetting : claude.canUse(kind));
-  const use = (kind?: AnthropicResetGrantKind) =>
-    entry.type === 'claude' ? claude.confirm(kind) : onUseCodex();
+    (entry.type === 'codex' ? canAct && !resetting : claude.canUse(scope));
+  const use = (scope?: ResetGrantScope) =>
+    entry.type === 'claude' ? claude.confirm(scope) : onUseCodex();
   // Action label only. Why an action is disabled comes from blockedReasonFor.
   const useTitle =
     entry.type === 'claude'
       ? t(`claude_reset.${claude.buttonLabel}`)
       : t('codex_quota.reset_button');
   /** Why this type's use button is disabled, specific to the type when Claude can say. */
-  const blockedReasonFor = (kind: AnthropicResetGrantKind): string | null => {
+  const blockedReasonFor = (scope: ResetGrantScope): string | null => {
     if (entry.file.disabled === true) return t(`${NS}.resets_file_disabled`);
-    const key = entry.type === 'claude' ? claude.blockReason(kind) : null;
+    const key = entry.type === 'claude' ? claude.blockReason(scope) : null;
     // Transient page state (loading, refreshing, a claim in flight) has no reason worth showing.
     return key ? t(key) : null;
   };
-  const kindLabel = (group: ResetGroup) => t(`${NS}.resets_kind_${group.kind}`);
   const message = claude.message && (
     <span className={styles.message} role="status">
       {t(`claude_reset.${claude.message}`)}
@@ -344,26 +327,27 @@ export function QuotaResetsCell({
       <span className={styles.label}>{t(`${NS}.col_resets`)}</span>
       <div className={styles.stack}>
         <ul className={styles.kindList}>
-          {groups.map((group) => {
+          {groups.map((group, index) => {
+            const describedBy = `${tipId}-${index}`;
             const tone = groupTone(group);
-            const kindUsable = usable(group.kind);
+            const kindUsable = usable(group);
             return (
               <li
-                key={group.kind}
+                key={group.key}
                 className={`${styles.kindRow} ${toneClassFor(tone)} ${tone === 'none' ? '' : styles.warm}`}
                 // Rows without a usable button still need a tab stop to reach their expiry card.
                 tabIndex={retrying || !kindUsable ? 0 : undefined}
-                aria-describedby={`${tipId}-${group.kind}`}
+                aria-describedby={describedBy}
                 onMouseEnter={(event) =>
                   setOpenTip({
-                    kind: group.kind,
+                    key: group.key,
                     rect: event.currentTarget.getBoundingClientRect(),
                   })
                 }
                 onMouseLeave={() => setOpenTip(null)}
                 onFocus={(event) =>
                   setOpenTip({
-                    kind: group.kind,
+                    key: group.key,
                     rect: event.currentTarget.getBoundingClientRect(),
                   })
                 }
@@ -387,16 +371,16 @@ export function QuotaResetsCell({
                     type="button"
                     className={styles.zap}
                     disabled={!kindUsable}
-                    onClick={() => use(group.kind)}
+                    onClick={() => use(group)}
                     aria-label={t(`${NS}.resets_use_kind`, { kind: kindLabel(group) })}
                     aria-busy={busy}
-                    aria-describedby={`${tipId}-${group.kind}`}
+                    aria-describedby={describedBy}
                   >
                     {busy ? '…' : <IconZap size={14} />}
                   </button>
                 )}
-                <span id={`${tipId}-${group.kind}`} className={styles.srOnly}>
-                  {tipBody(group, !retrying && !kindUsable ? blockedReasonFor(group.kind) : null)}
+                <span id={describedBy} className={styles.srOnly}>
+                  {tipBody(group, !retrying && !kindUsable ? blockedReasonFor(group) : null)}
                 </span>
               </li>
             );
@@ -410,7 +394,7 @@ export function QuotaResetsCell({
       {message}
       {openTip &&
         (() => {
-          const group = groups.find((candidate) => candidate.kind === openTip.kind);
+          const group = groups.find((candidate) => candidate.key === openTip.key);
           if (!group) return null;
           // Hidden until the layout effect measures it and sets its position.
           return createPortal(
@@ -420,10 +404,7 @@ export function QuotaResetsCell({
               aria-hidden="true"
               style={{ top: 0, left: 0, visibility: 'hidden' }}
             >
-              {tipBody(
-                group,
-                !retrying && !usable(group.kind) ? blockedReasonFor(group.kind) : null
-              )}
+              {tipBody(group, !retrying && !usable(group) ? blockedReasonFor(group) : null)}
             </div>,
             document.body
           );

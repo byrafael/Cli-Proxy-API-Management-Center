@@ -7,7 +7,6 @@ import { apiClient } from '@/services/api/client';
 import {
   AnthropicResetGrantError,
   anthropicResetGrantBlocker,
-  type AnthropicResetGrantKind,
   type AnthropicResetGrantStatus,
 } from '@/services/api/claudeResetGrants';
 import type { AuthFileItem } from '@/types';
@@ -18,7 +17,7 @@ import {
   ResetGrantPreflightError,
   resetGrantFailureMessageKey,
 } from './resetGrantOperations';
-import { selectResetGrant } from './selectResetGrant';
+import { grantInScope, selectResetGrant, type ResetGrantScope } from './selectResetGrant';
 import { readResetGrantsForCard, scheduleResetGrantRead } from './resetGrantReads';
 
 /** Card-owned reads; the session-scoped journal owns spending and ambiguous retries. */
@@ -83,22 +82,20 @@ export function useClaudeResetGrants(
   const expired = Boolean(pending && now - pending.createdAt >= RETRY_WINDOW_MS);
   const selected = pending?.grantId ?? (status ? selectResetGrant(status, now)?.id : undefined);
   const blocked = disabled || !sessionActive || !authIndex || busy || expired || !selected;
-  /** A pending claim keeps its grant; otherwise `kind` narrows the pick to that reset type. */
-  const pickFor = (kind?: AnthropicResetGrantKind) =>
-    pending?.grantId ?? (status ? selectResetGrant(status, now, kind)?.id : undefined);
-  const canUse = (kind?: AnthropicResetGrantKind) => !blocked && Boolean(pickFor(kind));
+  /** A pending claim keeps its grant; otherwise `scope` narrows the pick to that reset type. */
+  const pickFor = (scope?: ResetGrantScope) =>
+    pending?.grantId ?? (status ? selectResetGrant(status, now, scope)?.id : undefined);
+  const canUse = (scope?: ResetGrantScope) => !blocked && Boolean(pickFor(scope));
   /**
-   * Translation key for why a grant of `kind` cannot be spent now, or null when it can
+   * Translation key for why a grant in `scope` cannot be spent now, or null when it can
    * (or when the cause is transient page state with nothing useful to say).
    */
-  const blockReason = (kind?: AnthropicResetGrantKind): string | null => {
+  const blockReason = (scope?: ResetGrantScope): string | null => {
     if (busy || disabled || pending) return null;
     if (!sessionActive || !authIndex || !status) return 'claude_reset.blocked';
     if (status.cooldownUntil && Date.parse(status.cooldownUntil) > now)
       return 'claude_reset.cooldown';
-    const own = status.grants.filter(
-      (grant) => (!kind || grant.kind === kind) && grant.resetsLeft > 0
-    );
+    const own = status.grants.filter((grant) => grantInScope(grant, scope) && grant.resetsLeft > 0);
     const reasons = own.map((grant) => {
       const blocker = anthropicResetGrantBlocker(status, grant.id);
       if (blocker) return blocker;
@@ -112,8 +109,8 @@ export function useClaudeResetGrants(
     if (reasons.includes('ineligible')) return 'claude_reset.ineligible';
     return 'claude_reset.unavailable';
   };
-  const confirm = (kind?: AnthropicResetGrantKind) => {
-    const selected = pickFor(kind);
+  const confirm = (scope?: ResetGrantScope) => {
+    const selected = pickFor(scope);
     if (blocked || lock.current || !selected || !authIndex) return;
     const version = generation.current;
     const current = () =>

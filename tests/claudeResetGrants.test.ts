@@ -1,5 +1,9 @@
 import { selectResetGrant } from '../src/features/quota/providers/claude/selectResetGrant';
-import { reconcileToSummaryCount, wholeCount } from '../src/features/quota/home/resetItems';
+import {
+  groupResets,
+  reconcileToSummaryCount,
+  wholeCount,
+} from '../src/features/quota/home/resetItems';
 import { placeTip } from '../src/features/quota/home/tipPlacement';
 
 import { afterEach, describe, expect, test } from 'bun:test';
@@ -450,9 +454,49 @@ test('selection narrows to a reset kind', () => {
   const model = { ...account, id: 'm', kind: 'model' as const, model: 'Fable 5' };
   const both = { ...base, grants: [account, model], nextGrantId: 'a' };
   expect(selectResetGrant(both, 0)?.id).toBe('a');
-  expect(selectResetGrant(both, 0, 'model')?.id).toBe('m');
-  expect(selectResetGrant(both, 0, 'account')?.id).toBe('a');
-  expect(selectResetGrant({ ...both, grants: [account] }, 0, 'model')).toBeUndefined();
+  expect(selectResetGrant(both, 0, { kind: 'model' })?.id).toBe('m');
+  expect(selectResetGrant(both, 0, { kind: 'account' })?.id).toBe('a');
+  expect(selectResetGrant({ ...both, grants: [account] }, 0, { kind: 'model' })).toBeUndefined();
+});
+
+test('selection narrows to the named model of a model reset', () => {
+  const base = status();
+  const fable = { ...base.grants[0], id: 'f', kind: 'model' as const, model: 'Fable' };
+  const opus = { ...fable, id: 'o', model: 'Opus' };
+  const both = { ...base, grants: [fable, opus], nextGrantId: 'f' };
+  expect(selectResetGrant(both, 0, { kind: 'model', model: 'Opus' })?.id).toBe('o');
+  expect(selectResetGrant(both, 0, { kind: 'model', model: 'fable' })?.id).toBe('f');
+  expect(selectResetGrant(both, 0, { kind: 'model', model: 'Sonnet' })).toBeUndefined();
+  // An unnamed model row still picks any model reset.
+  expect(selectResetGrant(both, 0, { kind: 'model', model: null })?.id).toBe('f');
+});
+
+test('reset rows name the model of a model reset', () => {
+  const item = (kind: 'account' | 'model', model: string | null, left: number) => ({
+    kind,
+    label: '',
+    model,
+    left,
+    expiresAt: null,
+  });
+  const groups = groupResets(
+    [
+      item('model', 'Fable', 1),
+      item('model', null, 1),
+      item('account', null, 3),
+      item('model', 'fable', 1),
+      item('model', 'Opus', 1),
+      item('model', 'Haiku', 0),
+    ],
+    0
+  );
+  expect(groups.map((g) => [g.kind, g.model, g.count])).toEqual([
+    ['account', null, 3],
+    ['model', 'Fable', 2],
+    ['model', 'Opus', 1],
+    ['model', null, 1],
+  ]);
+  expect(new Set(groups.map((g) => g.key)).size).toBe(groups.length);
 });
 
 test('Claude card uses Codex count and action styles and shared confirmation, not a grant dialog', async () => {
