@@ -19,6 +19,7 @@ import {
   redactEmailsIn,
   type AccountGroup,
   type QuotaAccount,
+  type QuotaLimit,
 } from './model';
 import { LimitBar, ProviderMark, StatusDot, type QuotaViewProps } from './shared';
 import { useQuotaFormat } from './useQuotaFormat';
@@ -41,6 +42,39 @@ type LedgerProps = QuotaViewProps & {
   /** 手动重置列：由页面渲染（需要凭证文件与额度状态）。 */
   renderResets: (account: QuotaAccount) => ReactNode;
 };
+
+/** 一个窗口可能有多个桶（Antigravity 每个模型分组一个）：有就逐个画，没有就画汇总的那一个。 */
+function LimitCell({
+  provider,
+  limit,
+  scoped,
+  kind,
+  now,
+  emptyLabel,
+}: {
+  provider: QuotaAccount['provider'];
+  limit: QuotaLimit | null;
+  scoped?: QuotaLimit[];
+  kind: 'weekly' | 'session';
+  now: number;
+  emptyLabel: string;
+}) {
+  const { t } = useQuotaFormat();
+  const stacked = scoped !== undefined && scoped.length > 1;
+  const limits = stacked ? scoped : [limit];
+  const bars = limits.map((item, index) => (
+    <LimitBar
+      key={index}
+      limit={item}
+      label={ledgerWindowLabel(provider, item, kind, t)}
+      now={now}
+      showReset
+      fullWidth
+      emptyLabel={emptyLabel}
+    />
+  ));
+  return stacked ? <div className={styles.limitStack}>{bars}</div> : <>{bars}</>;
+}
 
 /** 固定列宽（占表宽百分比，合计 100）：内容再长也不会挤占别的列。 */
 const COLUMN_WIDTHS = [26, 18, 18, 18, 20] as const;
@@ -168,22 +202,22 @@ function LedgerRow({
         </div>
       </td>
       <td headers="quota-col-weekly">
-        <LimitBar
+        <LimitCell
+          provider={account.provider}
           limit={account.weekly}
-          label={ledgerWindowLabel(account.provider, account.weekly, 'weekly', t)}
+          scoped={account.weeklyScoped}
+          kind="weekly"
           now={now}
-          showReset
-          fullWidth
           emptyLabel={placeholder}
         />
       </td>
       <td headers="quota-col-five_hour">
-        <LimitBar
+        <LimitCell
+          provider={account.provider}
           limit={account.fiveHour}
-          label={ledgerWindowLabel(account.provider, account.fiveHour, 'session', t)}
+          scoped={account.fiveHourScoped}
+          kind="session"
           now={now}
-          showReset
-          fullWidth
           emptyLabel={placeholder}
         />
       </td>

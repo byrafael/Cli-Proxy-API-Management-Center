@@ -308,3 +308,10 @@
   border-radius: 50%;
   background: var(--text-quaternary);
 }
+
+/* 同一窗口有多个模型分组的桶（Antigravity）时纵向叠放。 */
+.limitStack {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}

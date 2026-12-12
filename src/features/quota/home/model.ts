@@ -60,6 +60,9 @@ export interface QuotaAccount {
   weekly: QuotaLimit | null;
   /** 仅 Claude 的 weekly_scoped Fable 限额。 */
   fable: QuotaLimit | null;
+  /** 同一窗口有多个桶时（Antigravity 按模型分组）的全部桶；只有一个桶时缺省。 */
+  fiveHourScoped?: QuotaLimit[];
+  weeklyScoped?: QuotaLimit[];
   disabled?: boolean;
   /** 额度尚未加载完成（idle / loading）。 */
   pending?: boolean;
