@@ -6,7 +6,7 @@ import { ledgerWindowLabel } from '../src/features/quota/home/windowLabels';
 import { QuotaLedger } from '../src/features/quota/home/QuotaLedger';
 import { buildQuotaAccount, classifyLimits } from '../src/features/quota/home/fromQuota';
 import { buildClaudeQuotaWindows } from '../src/features/quota/providers/claude/data';
-import { buildXaiBillingSummary } from '../src/utils/quota';
+import { buildAntigravityQuotaGroups, buildXaiBillingSummary } from '../src/utils/quota';
 
 const now = Date.UTC(2026, 9, 29, 12);
 const reset = new Date(now + 86400000).toISOString();
@@ -127,6 +127,76 @@ describe('ledger window labels', () => {
     expect(single).toContain('5-hour • Session');
     expect(single).toContain('7-day • Weekly');
     expect(single).not.toContain('Gemini Models');
+  });
+
+  test('keeps an untouched Antigravity group that reports no reset time', async () => {
+    await i18n.changeLanguage('en');
+    // Shape of the live retrieveUserQuotaSummary response: only the group that has been used
+    // carries a resetTime on its buckets.
+    const groups = buildAntigravityQuotaGroups({
+      groups: [
+        {
+          displayName: 'Gemini Models',
+          buckets: [
+            {
+              bucketId: 'gemini-weekly',
+              displayName: 'Weekly Limit Remaining',
+              window: 'weekly',
+              resetTime: new Date(now + 5 * 86400000).toISOString(),
+              remainingFraction: 0.9794865,
+            },
+            {
+              bucketId: 'gemini-5h',
+              displayName: 'Five Hour Limit Remaining',
+              window: '5h',
+              resetTime: new Date(now + 3600000).toISOString(),
+              remainingFraction: 0.9914489,
+            },
+          ],
+        },
+        {
+          displayName: 'Claude and GPT models',
+          buckets: [
+            {
+              bucketId: '3p-weekly',
+              displayName: 'Weekly Limit Remaining',
+              window: 'weekly',
+              remainingFraction: 1,
+            },
+            {
+              bucketId: '3p-5h',
+              displayName: 'Five Hour Limit Remaining',
+              window: '5h',
+              remainingFraction: 1,
+            },
+          ],
+        },
+      ],
+    } as never);
+    const account = buildQuotaAccount(
+      { file: { name: 'agy.json', type: 'antigravity' }, type: 'antigravity' },
+      'agy',
+      { status: 'success', groups },
+      { describeError: (_, message) => message }
+    );
+    // The headline limits (status, runway, forecast) only ever use buckets that have a reset.
+    expect(Math.round(account.fiveHour?.remainingPct ?? -1)).toBe(99);
+    expect(Math.round(account.weekly?.remainingPct ?? -1)).toBe(98);
+    const markup = renderToStaticMarkup(
+      createElement(QuotaLedger, {
+        accounts: [account],
+        now,
+        redact: true,
+        theme: 'light',
+        groupBy: 'none',
+        actions: { canAct: false, noteFor: () => '', onRename: async () => {} },
+        renderResets: () => null,
+      })
+    );
+    expect(markup).toContain('5-hour • Gemini Models');
+    expect(markup).toContain('5-hour • Claude and GPT models');
+    expect(markup).toContain('>100%</span>');
+    expect(markup.match(/Quota available/g)).toHaveLength(2);
   });
 
   test('preserves custom labels and leaves absent windows absent', () => {

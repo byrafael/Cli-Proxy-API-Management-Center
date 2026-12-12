@@ -22,7 +22,7 @@ import {
   type AccountStatus,
   type GroupBy,
   type QuotaAccount,
-  type QuotaLimit,
+  type ScopedQuotaLimit,
   type Tone,
   type TimeKind,
 } from './model';
@@ -80,7 +80,7 @@ export function LimitBar({
   fullWidth = false,
   emptyLabel = '—',
 }: {
-  limit: QuotaLimit | null;
+  limit: ScopedQuotaLimit | null;
   label?: string;
   now: number;
   showReset?: boolean;
@@ -122,11 +122,18 @@ export function LimitBar({
       </span>
       {showReset && (
         <span className={styles.limitReset}>
-          {format.t('quota_management.home.resets_in', {
-            time: format.countdown(limit.resetsAt - now),
-          })}
-          {' · '}
-          {format.absolute(limit.resetsAt)}
+          {limit.resetsAt === null ? (
+            // A bucket nobody has used has no reset pending.
+            format.t('antigravity_quota.quota_available')
+          ) : (
+            <>
+              {format.t('quota_management.home.resets_in', {
+                time: format.countdown(limit.resetsAt - now),
+              })}
+              {' · '}
+              {format.absolute(limit.resetsAt)}
+            </>
+          )}
         </span>
       )}
     </span>

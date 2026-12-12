@@ -20,6 +20,7 @@ import {
   type AccountGroup,
   type QuotaAccount,
   type QuotaLimit,
+  type ScopedQuotaLimit,
 } from './model';
 import { LimitBar, ProviderMark, StatusDot, type QuotaViewProps } from './shared';
 import { useQuotaFormat } from './useQuotaFormat';
@@ -54,7 +55,7 @@ function LimitCell({
 }: {
   provider: QuotaAccount['provider'];
   limit: QuotaLimit | null;
-  scoped?: QuotaLimit[];
+  scoped?: ScopedQuotaLimit[];
   kind: 'weekly' | 'session';
   now: number;
   emptyLabel: string;
