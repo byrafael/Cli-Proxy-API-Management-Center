@@ -50,16 +50,90 @@ describe('ledger window labels', () => {
   test('formats xAI weekly from the actual 168-hour reset window', () => {
     const limit = { remainingPct: 0, periodHours: 168, resetsAt: now };
     expect(ledgerWindowLabel('xai', limit, 'weekly', t)).toBe('7-day • Weekly');
+    expect(ledgerWindowLabel('xai', { ...limit, periodHours: 720 }, 'weekly', t)).toBeUndefined();
+  });
+
+  test('formats Antigravity windows from the bucket period, not the upstream display name', () => {
+    const weekly = {
+      label: 'Weekly Limit Remaining',
+      periodHours: 168,
+      remainingPct: 98,
+      resetsAt: now,
+    };
+    const fiveHour = {
+      label: 'Five Hour Limit Remaining',
+      periodHours: 5,
+      remainingPct: 99,
+      resetsAt: now,
+    };
+    expect(ledgerWindowLabel('antigravity', weekly, 'weekly', t)).toBe('7-day • Weekly');
+    expect(ledgerWindowLabel('antigravity', fiveHour, 'session', t)).toBe('5-hour • Session');
     expect(
-      ledgerWindowLabel('xai', { ...limit, periodHours: 720 }, 'weekly', t)
-    ).toBeUndefined();
+      ledgerWindowLabel('antigravity', { ...fiveHour, scopeLabel: 'Gemini Models' }, 'session', t)
+    ).toBe('5-hour • Gemini Models');
+  });
+
+  test('shows one 5-hour and weekly bar per Antigravity model group', async () => {
+    await i18n.changeLanguage('en');
+    const bucket = (id: string, window: string, remainingFraction: number) => ({
+      id,
+      label: window === 'weekly' ? 'Weekly Limit Remaining' : 'Five Hour Limit Remaining',
+      window,
+      remainingFraction,
+      resetAtMs: now + 3600000,
+      periodHours: window === 'weekly' ? 168 : 5,
+    });
+    const groups = [
+      {
+        id: 'gemini',
+        label: 'Gemini Models',
+        buckets: [bucket('g5', '5h', 0.4), bucket('gw', 'weekly', 0.9)],
+      },
+      {
+        id: 'claude',
+        label: 'Claude and GPT Models',
+        buckets: [bucket('c5', '5h', 0.95), bucket('cw', 'weekly', 0.8)],
+      },
+    ];
+    const render = (quotaGroups: typeof groups) =>
+      renderToStaticMarkup(
+        createElement(QuotaLedger, {
+          accounts: [
+            buildQuotaAccount(
+              { file: { name: 'agy.json', type: 'antigravity' }, type: 'antigravity' },
+              'agy',
+              { status: 'success', groups: quotaGroups },
+              { describeError: (_, message) => message }
+            ),
+          ],
+          now,
+          redact: true,
+          theme: 'light',
+          groupBy: 'none',
+          actions: { canAct: false, noteFor: () => '', onRename: async () => {} },
+          renderResets: () => null,
+        })
+      );
+
+    const both = render(groups);
+    expect(both).toContain('5-hour • Gemini Models');
+    expect(both).toContain('5-hour • Claude and GPT Models');
+    expect(both).toContain('7-day • Gemini Models');
+    expect(both).toContain('7-day • Claude and GPT Models');
+    expect(both).toContain('>40%</span>');
+    expect(both).toContain('>95%</span>');
+
+    const single = render(groups.slice(0, 1));
+    expect(single).toContain('5-hour • Session');
+    expect(single).toContain('7-day • Weekly');
+    expect(single).not.toContain('Gemini Models');
   });
 
   test('preserves custom labels and leaves absent windows absent', () => {
     const limit = { label: 'Provider pool', remainingPct: 50, resetsAt: now };
     expect(ledgerWindowLabel('claude', null, 'fable', t)).toBeUndefined();
     expect(ledgerWindowLabel('claude', limit, 'weekly', t)).toBe('Provider pool');
-    expect(ledgerWindowLabel('antigravity', { ...limit, periodHours: 168 }, 'weekly', t)).toBe(
+    expect(ledgerWindowLabel('plugin', { ...limit, periodHours: 168 }, 'weekly', t)).toBe(
       'Provider pool'
     );
   });

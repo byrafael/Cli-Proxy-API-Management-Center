@@ -156,6 +156,30 @@ describe('quota home provider mapping', () => {
     });
     expect(limits.fiveHour?.remainingPct).toBe(20);
     expect(limits.weekly?.remainingPct).toBe(60);
+    // Two same-period buckets are exposed individually; a lone weekly bucket is not.
+    expect(limits.fiveHourScoped?.map((limit) => limit.remainingPct)).toEqual([90, 20]);
+    expect(limits.weeklyScoped).toBeUndefined();
+  });
+
+  test('Antigravity keeps each model group as the scope of its buckets', () => {
+    const limits = classifyLimits('antigravity', {
+      groups: [
+        {
+          label: 'Gemini Models',
+          buckets: [{ id: 'a', remainingFraction: 0.9, resetAtMs: NOW + HOUR, periodHours: 5 }],
+        },
+        {
+          label: 'Claude and GPT Models',
+          buckets: [{ id: 'b', remainingFraction: 0.3, resetAtMs: NOW + 2 * HOUR, periodHours: 5 }],
+        },
+      ],
+    });
+    expect(limits.fiveHour?.remainingPct).toBe(30);
+    expect(limits.fiveHour?.scopeLabel).toBeUndefined();
+    expect(limits.fiveHourScoped?.map((limit) => limit.scopeLabel)).toEqual([
+      'Gemini Models',
+      'Claude and GPT Models',
+    ]);
   });
 
   test('plugin quotas classify like antigravity', () => {

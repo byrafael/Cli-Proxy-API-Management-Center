@@ -168,9 +168,18 @@ const collectWindows = (
   }
 
   if (provider === 'antigravity' || provider === 'plugin') {
+    // Each model group (e.g. Gemini vs Claude and GPT) has its own buckets; keep the group's
+    // name as the scope so the ledger can tell same-period buckets apart.
     const buckets = (
-      (quota.groups as { buckets?: (WindowLike & { remainingFraction?: unknown })[] }[]) ?? []
-    ).flatMap((group) => group.buckets ?? []);
+      (quota.groups as
+        | { label?: unknown; buckets?: (WindowLike & { remainingFraction?: unknown })[] }[]
+        | undefined) ?? []
+    ).flatMap((group) =>
+      (group.buckets ?? []).map((bucket) => ({
+        ...bucket,
+        scopeLabel: typeof group.label === 'string' ? group.label : undefined,
+      }))
+    );
     return keep(
       buckets.map((bucket, index) =>
         fromWindowLike(
@@ -272,6 +281,10 @@ export interface ClassifiedLimits {
   fiveHour: QuotaLimit | null;
   weekly: QuotaLimit | null;
   fable: QuotaLimit | null;
+  /** Every 5-hour bucket, when a provider reports several (Antigravity: one per model group). */
+  fiveHourScoped?: QuotaLimit[];
+  /** Every weekly bucket, under the same condition as `fiveHourScoped`. */
+  weeklyScoped?: QuotaLimit[];
 }
 
 export const classifyLimits = (
@@ -301,10 +314,27 @@ export const classifyLimits = (
   // 周期未知的窗口只在没有已归类的每周窗口时顶上，避免把短窗口误当周限额。
   const unknownPeriod = windows.filter((window) => window.periodHours === null);
 
+  const weeklyWindows = weekly.length > 0 ? weekly : unknownPeriod;
+  // Only Antigravity buckets are scoped by model group. The headline limits above stay the
+  // most constrained bucket so status, ordering and the runway keep one number per window.
+  const scoped = (windows: NormalizedWindow[]): QuotaLimit[] | undefined =>
+    provider === 'antigravity' && windows.length > 1
+      ? windows.map((window) => toLimit(window) as QuotaLimit)
+      : undefined;
+
+  // The headline limit is not tied to one model group, so it carries no scope.
+  const headline = (windows: NormalizedWindow[]): QuotaLimit | null => {
+    const limit = toLimit(mostConstrained(windows));
+    if (limit) delete limit.scopeLabel;
+    return limit;
+  };
+
   return {
-    fiveHour: toLimit(mostConstrained(short)),
-    weekly: toLimit(mostConstrained(weekly.length > 0 ? weekly : unknownPeriod)),
+    fiveHour: headline(short),
+    weekly: headline(weeklyWindows),
     fable: null,
+    fiveHourScoped: scoped(short),
+    weeklyScoped: scoped(weeklyWindows),
   };
 };
 
