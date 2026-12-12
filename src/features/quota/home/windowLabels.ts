@@ -1,9 +1,9 @@
 import type { TFunction } from 'i18next';
-import type { QuotaLimit, QuotaAccount } from './model';
+import type { ScopedQuotaLimit, QuotaAccount } from './model';
 
 export function ledgerWindowLabel(
   provider: QuotaAccount['provider'],
-  limit: QuotaLimit | null,
+  limit: ScopedQuotaLimit | null,
   kind: 'weekly' | 'session' | 'fable',
   t: TFunction
 ): string | undefined {

@@ -16,7 +16,7 @@ import type { AuthFileItem } from '@/types';
 import type { QuotaFileEntry } from '../logic';
 import type { QuotaCardState } from '../providers';
 import type { QuotaProviderType } from '../providers/types';
-import type { PlanTier, QuotaAccount, QuotaLimit } from './model';
+import type { PlanTier, QuotaAccount, QuotaLimit, ScopedQuotaLimit } from './model';
 
 const SHORT_WINDOW_MAX_HOURS = 24;
 const WEEKLY_WINDOW_MAX_HOURS = 24 * 8;
@@ -27,7 +27,8 @@ interface NormalizedWindow {
   scopeLabel?: string;
   /** 剩余百分比 0–100。 */
   remaining: number;
-  resetsAt: number;
+  /** null：提供商没给重置时刻（Antigravity 的满额桶就没有）。 */
+  resetsAt: number | null;
   periodHours: number | null;
 }
 
@@ -136,9 +137,13 @@ interface WindowLike {
   periodHours?: unknown;
 }
 
-const fromWindowLike = (window: WindowLike, index: number): NormalizedWindow | null => {
+const fromWindowLike = (
+  window: WindowLike,
+  index: number,
+  { requireReset = true }: { requireReset?: boolean } = {}
+): NormalizedWindow | null => {
   const resetsAt = readTimestamp(window.resetAtMs);
-  if (resetsAt === null) return null;
+  if (requireReset && resetsAt === null) return null;
   let remaining: number | null = null;
   if (isFiniteNumber(window.remainingPercent)) remaining = window.remainingPercent;
   else if (isFiniteNumber(window.usedPercent)) remaining = 100 - window.usedPercent;
@@ -164,7 +169,11 @@ const collectWindows = (
     list.filter((window): window is NormalizedWindow => window !== null);
 
   if (provider === 'claude' || provider === 'codex' || provider === 'devin') {
-    return keep(((quota.windows as WindowLike[] | undefined) ?? []).map(fromWindowLike));
+    return keep(
+      ((quota.windows as WindowLike[] | undefined) ?? []).map((window, index) =>
+        fromWindowLike(window, index)
+      )
+    );
   }
 
   if (provider === 'antigravity' || provider === 'plugin') {
@@ -189,7 +198,9 @@ const collectWindows = (
               ? bucket.remainingFraction * 100
               : undefined,
           },
-          index
+          index,
+          // An untouched Antigravity bucket has no reset time; it is still a limit worth showing.
+          { requireReset: provider === 'plugin' }
         )
       )
     );
@@ -261,7 +272,7 @@ const collectWindows = (
 };
 
 const toLimit = (window: NormalizedWindow | undefined): QuotaLimit | null =>
-  window
+  window && window.resetsAt !== null
     ? {
         ...(window.label ? { label: window.label } : {}),
         ...(window.scopeLabel ? { scopeLabel: window.scopeLabel } : {}),
@@ -270,6 +281,15 @@ const toLimit = (window: NormalizedWindow | undefined): QuotaLimit | null =>
         resetsAt: window.resetsAt,
       }
     : null;
+
+/** Like `toLimit`, but keeps a bucket that has no reset time. */
+const toScopedLimit = (window: NormalizedWindow): ScopedQuotaLimit => ({
+  ...(window.label ? { label: window.label } : {}),
+  ...(window.scopeLabel ? { scopeLabel: window.scopeLabel } : {}),
+  periodHours: window.periodHours,
+  remainingPct: window.remaining,
+  resetsAt: window.resetsAt,
+});
 
 const mostConstrained = (windows: NormalizedWindow[]): NormalizedWindow | undefined =>
   windows.reduce<NormalizedWindow | undefined>(
@@ -282,9 +302,9 @@ export interface ClassifiedLimits {
   weekly: QuotaLimit | null;
   fable: QuotaLimit | null;
   /** Every 5-hour bucket, when a provider reports several (Antigravity: one per model group). */
-  fiveHourScoped?: QuotaLimit[];
+  fiveHourScoped?: ScopedQuotaLimit[];
   /** Every weekly bucket, under the same condition as `fiveHourScoped`. */
-  weeklyScoped?: QuotaLimit[];
+  weeklyScoped?: ScopedQuotaLimit[];
 }
 
 export const classifyLimits = (
@@ -317,14 +337,14 @@ export const classifyLimits = (
   const weeklyWindows = weekly.length > 0 ? weekly : unknownPeriod;
   // Only Antigravity buckets are scoped by model group. The headline limits above stay the
   // most constrained bucket so status, ordering and the runway keep one number per window.
-  const scoped = (windows: NormalizedWindow[]): QuotaLimit[] | undefined =>
-    provider === 'antigravity' && windows.length > 1
-      ? windows.map((window) => toLimit(window) as QuotaLimit)
-      : undefined;
+  const scoped = (windows: NormalizedWindow[]): ScopedQuotaLimit[] | undefined =>
+    provider === 'antigravity' && windows.length > 1 ? windows.map(toScopedLimit) : undefined;
 
   // The headline limit is not tied to one model group, so it carries no scope.
   const headline = (windows: NormalizedWindow[]): QuotaLimit | null => {
-    const limit = toLimit(mostConstrained(windows));
+    // The runway, forecast and status all need a reset instant, so only windows that have one
+    // can be the headline.
+    const limit = toLimit(mostConstrained(windows.filter((window) => window.resetsAt !== null)));
     if (limit) delete limit.scopeLabel;
     return limit;
   };

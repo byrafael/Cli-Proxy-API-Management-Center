@@ -39,6 +39,9 @@ export interface QuotaLimit {
   resetsAt: number;
 }
 
+/** 一个按分组展示的桶：满额的桶没有重置时刻。只用于展示，不参与状态与排序。 */
+export type ScopedQuotaLimit = Omit<QuotaLimit, 'resetsAt'> & { resetsAt: number | null };
+
 export type AccountStatus = 'ready' | 'limited' | 'expiring' | 'error' | 'disabled' | 'pending';
 
 export interface QuotaAccount {
@@ -61,8 +64,8 @@ export interface QuotaAccount {
   /** 仅 Claude 的 weekly_scoped Fable 限额。 */
   fable: QuotaLimit | null;
   /** 同一窗口有多个桶时（Antigravity 按模型分组）的全部桶；只有一个桶时缺省。 */
-  fiveHourScoped?: QuotaLimit[];
-  weeklyScoped?: QuotaLimit[];
+  fiveHourScoped?: ScopedQuotaLimit[];
+  weeklyScoped?: ScopedQuotaLimit[];
   disabled?: boolean;
   /** 额度尚未加载完成（idle / loading）。 */
   pending?: boolean;
